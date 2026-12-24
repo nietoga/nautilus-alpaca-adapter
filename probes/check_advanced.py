@@ -103,7 +103,7 @@ async def main():
         try:
             await probe(api, kind)
         except HTTPError as exc:
-            print(kind, exc.code, exc.read()[:160])
+            print(kind, exc.code, exc.msg)
     print("Paper account verified flat")
 
 

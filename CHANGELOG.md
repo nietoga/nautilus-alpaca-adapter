@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.2
+
+- Keep API keys out of logs. Previously, enabling DEBUG logging for the whole application recorded the WebSocket login message, including both keys. If you did this, rotate the keys and delete those logs.
+- Log failed reconnections with their cause, and refused logins as errors. Previously the adapter retried them silently. Count them in `alpaca_reconnect_failures_total`.
+- Include Alpaca's explanation when it rejects an order, cancellation or replacement, and the cause when an order is denied because the account could not be checked.
+- Log retried reads, orders and cancellations without a confirmed outcome, failed account checks and failed journal writes.
+- Show the time, level and source on every command line log message. Readiness messages keep their JSON after that prefix.
+
 ## 0.1.1
 
 - Keep reconnecting when Alpaca returns a truncated or malformed response. Previously the order stream could stop until the node was restarted.

@@ -145,7 +145,11 @@ across active corporate actions without explicit adjustments.
 The loopback server provides a dashboard at /, liveness at /health,
 readiness at /ready, and Prometheus text at /metrics on port 8787.
 Readiness checks stream state, acknowledgments, stale data, detected halts,
-pending recovery and STOP. Readiness changes emit local JSON log messages.
+pending recovery and STOP. The `run` command logs readiness changes as JSON
+after the time, level and source. A node built in Python has no such monitor.
+Pass your own `Health` to the builder and run `health.monitor()` as a task.
+The adapter logs through the standard `logging` module under `alpaca_adapter`.
+The host application chooses the handlers and level.
 Broker nodes check positions and open orders every 15 seconds. An inventory
 deficit or failed audit blocks readiness on the first check. Repeated native
 position or order ID discrepancies also block readiness. Each submission

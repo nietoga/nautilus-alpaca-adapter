@@ -19,6 +19,7 @@ from weakref import WeakKeyDictionary
 import websockets
 
 from .ports import BrokerPort, SubmissionPaused
+from .primitives import describe
 
 PAPER = "https://paper-api.alpaca.markets/v2"
 DATA = "https://data.alpaca.markets/v2"
@@ -54,6 +55,24 @@ _windows: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, deque[float]]] 
     WeakKeyDictionary()
 )
 log = logging.getLogger(__name__)
+# The websockets library logs whole messages at DEBUG, including the login with
+# both keys. This logger never goes below INFO, whatever the application sets.
+socket_log = logging.getLogger(__name__ + ".socket")
+socket_log.setLevel(logging.INFO)
+
+
+def broker_message(exc):
+    """Read Alpaca's explanation for a refused request, on one bounded line."""
+    try:
+        text = exc.read().decode("utf-8", "replace")
+    except AttributeError, KeyError, OSError, HTTPException, ValueError:
+        return exc.msg
+    try:
+        text = json.loads(text)["message"]
+    except KeyError, TypeError, ValueError:
+        pass
+    return " ".join(str(text).split())[:200] or exc.msg
+
 
 # Alpaca allows 200 trading requests per minute. Reads stop at READ_LIMIT so an
 # order write, which can hold the lock that cancellations need, never waits for
@@ -116,6 +135,9 @@ class Transport:
         try:
             with build_opener(NoRedirect()).open(request, timeout=10) as response:
                 return json.loads(response.read() or b"null")
+        except HTTPError as exc:
+            exc.msg = broker_message(exc)
+            raise
         except (HTTPException, ValueError) as exc:
             # A truncated or malformed reply leaves the outcome unknown, exactly
             # like a dropped connection. Callers already recover from those.
@@ -124,6 +146,7 @@ class Transport:
     async def request(self, path, method="GET", body=None, *, data=False, **query):
         if (self.read_only or data) and method != "GET":
             raise PermissionError("Read-only client")
+        route = path.partition("?")[0]
         if query:
             path += "?" + urlencode({k: v for k, v in query.items() if v is not None})
         for attempt in range(3):
@@ -160,12 +183,18 @@ class Transport:
                 retry = exc.headers.get("Retry-After", "") if exc.headers else ""
                 delay = max(2**attempt, int(retry) if retry.isdecimal() else 0)
                 log.warning(
-                    "Alpaca GET returned HTTP %s. Retrying in %ss", exc.code, delay
+                    "Alpaca GET %s failed: %s. Retrying in %ss", route, exc, delay
                 )
                 await asyncio.sleep(delay)
-            except OSError, TimeoutError:
+            except (OSError, TimeoutError) as exc:
                 if method != "GET" or attempt == 2:
                     raise
+                log.warning(
+                    "Alpaca GET %s failed: %s. Retrying in %ss",
+                    route,
+                    describe(exc),
+                    2**attempt,
+                )
                 await asyncio.sleep(2**attempt)
 
     async def stream(self, data):
@@ -173,6 +202,7 @@ class Transport:
             DATA_WS.removesuffix("iex") + self.feed if data else self.orders_ws,
             open_timeout=8,
             close_timeout=2,
+            logger=socket_log,
         )
         try:
             async with asyncio.timeout(10):
@@ -236,16 +266,18 @@ class Streaming:
         self.reader = self.create_task(self.read_loop(), "alpaca-stream")
 
     async def read_loop(self):
+        name = "data" if self.is_data else "orders"
         while True:
+            cause = "closed by Alpaca"
             try:
                 async for message in self.ws:
                     await self.consume(json.loads(message))
-            except websockets.WebSocketException, OSError, TimeoutError:
-                pass
+            except (websockets.WebSocketException, OSError, TimeoutError) as exc:
+                cause = describe(exc)
             except Exception:
                 if self.api.health:
                     self.api.health.counts["stream_errors_total"] += 1
-                log.exception("Alpaca stream stopped after processing error")
+                log.exception("Alpaca %s stream stopped after processing error", name)
                 raise
             finally:
                 self.connected(False)
@@ -253,7 +285,7 @@ class Streaming:
                 await self.ws.close()
             if self.api.health:
                 self.api.health.counts["disconnects_total"] += 1
-            log.warning("Alpaca %s disconnected", "data" if self.is_data else "orders")
+            log.warning("Alpaca %s stream disconnected: %s", name, cause)
             delay = 1
             while True:
                 await asyncio.sleep(delay)
@@ -264,11 +296,23 @@ class Streaming:
                     self.connected(True)
                     if self.api.health:
                         self.api.health.counts["reconnects_total"] += 1
-                    log.info("Alpaca stream restored")
+                    log.info("Alpaca %s stream restored", name)
                     break
-                except websockets.WebSocketException, OSError, TimeoutError:
+                except (websockets.WebSocketException, OSError, TimeoutError) as exc:
                     await self.ws.close()
                     delay = min(30, delay * 2)
+                    if self.api.health:
+                        self.api.health.counts["reconnect_failures_total"] += 1
+                    # A refused login needs a person. Waiting will not fix it.
+                    log.log(
+                        logging.ERROR
+                        if isinstance(exc, PermissionError)
+                        else logging.WARNING,
+                        "Alpaca %s stream reconnect failed: %s. Retrying in %ss",
+                        name,
+                        describe(exc),
+                        delay,
+                    )
 
     async def _disconnect(self):
         self.connected(False)

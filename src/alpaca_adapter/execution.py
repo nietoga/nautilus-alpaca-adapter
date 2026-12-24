@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import sqlite3
 from decimal import Decimal
 from http.client import HTTPException
@@ -35,11 +36,13 @@ from .ports import (
     ReconciliationPorts,
     UpdatePorts,
 )
-from .primitives import USD, VENUE, stamp
+from .primitives import USD, VENUE, describe, stamp
 from .reconciliation import Reconciliation
 from .state import OrderState
 from .transport import Streaming, Transport
 from .updates import OrderUpdates
+
+log = logging.getLogger(__name__)
 
 __all__ = ["AlpacaExecution", "AlpacaExecutionFactory", "payload"]
 
@@ -148,7 +151,8 @@ class AlpacaExecution(Streaming, ExecutionClient):
             except asyncio.CancelledError:
                 await task
                 raise
-            except sqlite3.Error:
+            except sqlite3.Error as exc:
+                log.error("Journal write failed, trading is blocked: %s", exc)
                 self.ready = False
                 if self.api.health:
                     self.api.health.pending = True
@@ -311,7 +315,14 @@ class AlpacaExecution(Streaming, ExecutionClient):
                 continue
             try:
                 findings = await self.audit_exposure()
-            except OSError, HTTPException, ValueError, KeyError, ArithmeticError:
+            except (
+                OSError,
+                HTTPException,
+                ValueError,
+                KeyError,
+                ArithmeticError,
+            ) as exc:
+                log.warning("Account check failed: %s", describe(exc))
                 health.exposure_mismatch = True
                 health.counts["audit_failures_total"] += 1
                 previous = {}
@@ -321,6 +332,7 @@ class AlpacaExecution(Streaming, ExecutionClient):
                     key == "allocation_mismatches_total" or previous.get(key)
                 ):
                     health.counts[key] += 1
+                    log.error("Account check found %s", key.removesuffix("_total"))
             health.exposure_mismatch = findings["allocation_mismatches_total"] or any(
                 value and previous.get(key) for key, value in findings.items()
             )

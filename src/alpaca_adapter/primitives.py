@@ -24,3 +24,8 @@ def qty(value):
 
 def stamp(value):
     return pd.Timestamp(value).value
+
+
+def describe(exc):
+    """Name an error whose own text may be empty, such as a timeout."""
+    return f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__

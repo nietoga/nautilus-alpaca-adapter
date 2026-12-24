@@ -224,7 +224,9 @@ async def dispatch(args):
 
 
 def main():
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
+    )
     p = argparse.ArgumentParser()
     p.add_argument(
         "--version",

@@ -1,6 +1,7 @@
 """Outbound commands. Serialize submissions and broker identity changes."""
 
 import asyncio
+import logging
 import time
 from decimal import Decimal
 from http.client import HTTPException
@@ -17,8 +18,10 @@ from .order_payload import payload
 from .ownership import OrderOwner, verify_identity
 from .ports import CommandPorts, SubmissionPaused
 from .precision import validate_prices
-from .primitives import VENUE, price, qty, stamp
+from .primitives import VENUE, describe, price, qty, stamp
 from .recovery import RECOVERY_TAG
+
+log = logging.getLogger(__name__)
 
 
 class OrderCommands:
@@ -89,7 +92,9 @@ class OrderCommands:
         except (ValueError, OSError, HTTPException, KeyError) as exc:
             self.deps.events.denied(
                 order,
-                str(exc) if type(exc) is ValueError else "Cannot verify broker state",
+                str(exc)
+                if type(exc) is ValueError
+                else f"Cannot verify broker state: {describe(exc)}",
             )
             return
         if (
@@ -112,8 +117,13 @@ class OrderCommands:
             # ahead of the response to our POST.
             async with self.deps.orders.control:
                 await self.post_reserved(order, body, cid)
-        except Exception, asyncio.CancelledError:
+        except (Exception, asyncio.CancelledError) as exc:
             if cid not in self.deps.orders.closed:
+                log.error(
+                    "Order %s is unresolved (%s). New orders are blocked",
+                    cid,
+                    describe(exc),
+                )
                 self.deps.orders.inherited[cid] = body
                 if self.deps.api.health:
                     self.deps.api.health.pending = True
@@ -134,6 +144,9 @@ class OrderCommands:
             if isinstance(exc, HTTPError):
                 exc.close()
             # Never retry a POST. Resolve ambiguous transport failures by client ID.
+            log.warning(
+                "Order %s was not confirmed (%s). Looking it up", cid, describe(exc)
+            )
             try:
                 result = await self.deps.api.request(
                     "/orders:by_client_order_id",
@@ -148,7 +161,7 @@ class OrderCommands:
                     check.close()
                     self.deps.events.rejected(
                         order,
-                        f"Alpaca HTTP {exc.code}",
+                        f"Alpaca {exc}",
                         self.deps.now(),
                         False,
                     )
@@ -165,6 +178,7 @@ class OrderCommands:
                 )
                 await self.deps.finish(cid, "rejected")
                 return
+            log.info("Order %s found at Alpaca as %s", cid, result.get("status"))
         verify_identity(body, result)
         await self.deps.update(result)
 
@@ -202,10 +216,15 @@ class OrderCommands:
                 if cid in self.deps.orders.closed:
                     return
             self.deps.events.cancel_rejected(
-                order, vid, f"Alpaca HTTP {exc.code}", self.deps.now()
+                order, vid, f"Alpaca {exc}", self.deps.now()
             )
             return
-        except OSError, HTTPException:
+        except (OSError, HTTPException) as exc:
+            log.warning(
+                "Cancellation of %s got no confirmation (%s). Looking it up",
+                cid,
+                describe(exc),
+            )
             await self.deps.recover(cid)
             if cid in self.deps.orders.closed:
                 return
@@ -425,7 +444,7 @@ class OrderCommands:
                 except HTTPError as exc:
                     if exc.code in (400, 403, 404, 422):
                         exc.close()
-                        reject(f"Replacement rejected HTTP {exc.code}")
+                        reject(f"Replacement rejected: {exc}")
                         return
                     self.deps.orders.inherited[key] = body
                     if self.deps.api.health:

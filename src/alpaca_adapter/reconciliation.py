@@ -1,5 +1,6 @@
 """Nautilus report hooks, restart reconciliation and missed fills."""
 
+import logging
 from decimal import Decimal
 from types import SimpleNamespace
 from urllib.error import HTTPError
@@ -12,6 +13,8 @@ from .ports import ReconciliationPorts
 from .primitives import iid
 from .recovery import rebuild
 from .reports import fill_report, iso, order_report, position_report, reportable
+
+log = logging.getLogger(__name__)
 
 # Alpaca may acknowledge a new order before routing it. Held exits require
 # separate validation through their nested parent.
@@ -94,6 +97,7 @@ class Reconciliation:
                     raise
                 exc.close()
                 # Unknown POST outcome. Keep the reservation and block new orders.
+                log.error("Alpaca does not know order %s. New orders are blocked", cid)
                 continue
 
     async def _generate_order_status_report(self, c):
