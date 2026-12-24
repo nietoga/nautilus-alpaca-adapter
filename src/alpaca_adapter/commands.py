@@ -24,6 +24,13 @@ from .recovery import RECOVERY_TAG
 log = logging.getLogger(__name__)
 
 
+def denial(exc):
+    """Our own checks explain themselves. Broker failures need their cause."""
+    if type(exc) is ValueError:
+        return str(exc)
+    return f"Cannot verify broker state: {describe(exc)}"
+
+
 class OrderCommands:
     def __init__(self, deps: CommandPorts):
         self.deps = deps
@@ -92,9 +99,7 @@ class OrderCommands:
         except (ValueError, OSError, HTTPException, KeyError) as exc:
             self.deps.events.denied(
                 order,
-                str(exc)
-                if type(exc) is ValueError
-                else f"Cannot verify broker state: {describe(exc)}",
+                denial(exc),
             )
             return
         if (
@@ -236,22 +241,28 @@ class OrderCommands:
             await asyncio.sleep(delay)
             if cid in self.deps.orders.closed:
                 return
-            row = await self.deps.api.request(path)
-            await self.deps.update(self.deps.orders.logical(row))
+            try:
+                row = await self.deps.api.request(path)
+                await self.deps.update(self.deps.orders.logical(row))
+            except (OSError, HTTPException) as exc:
+                log.warning("Cannot check canceled order %s: %s", cid, describe(exc))
             if cid in self.deps.orders.closed:
                 return
 
-        if cid not in self.deps.orders.closed:
+        try:
             await self.deps.recover(cid)
-            if cid not in self.deps.orders.closed:
-                self.deps.orders.canceling.discard(cid)
-                self.deps.events.cancel_rejected(
-                    self.deps.orders.local.get(cid)
-                    or self.deps.cache.order(ClientOrderId(cid)),
-                    VenueOrderId(path.split("/")[-1]),
-                    "Alpaca cancellation not confirmed",
-                    self.deps.now(),
-                )
+        except (OSError, HTTPException) as exc:
+            log.warning("Cannot check canceled order %s: %s", cid, describe(exc))
+        if cid not in self.deps.orders.closed:
+            # Forget the attempt, or a later cancellation would be ignored.
+            self.deps.orders.canceling.discard(cid)
+            self.deps.events.cancel_rejected(
+                self.deps.orders.local.get(cid)
+                or self.deps.cache.order(ClientOrderId(cid)),
+                VenueOrderId(path.split("/")[-1]),
+                "Alpaca cancellation not confirmed",
+                self.deps.now(),
+            )
 
     async def _cancel_all_orders(self, c):
         for o in self.deps.cache.orders_open(
@@ -314,7 +325,7 @@ class OrderCommands:
                     raise ValueError("Blocked or duplicate order list")
             except (ValueError, OSError, HTTPException, KeyError) as exc:
                 for order in orders:
-                    self.deps.events.denied(order, str(exc))
+                    self.deps.events.denied(order, denial(exc))
                 return
             async with self.deps.orders.control:
                 if self.submission_paused():
@@ -410,7 +421,7 @@ class OrderCommands:
                     updated, exclude=str(vid), owner=OrderOwner.from_order(order)
                 )
             except (ValueError, OSError, HTTPException, KeyError) as exc:
-                reject(str(exc))
+                reject(denial(exc))
                 return
             async with self.deps.orders.control:
                 if (

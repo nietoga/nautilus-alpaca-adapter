@@ -22,6 +22,9 @@ _REGISTERABLE = frozenset(
     {"new", "pending_new", "partially_filled", "accepted", "accepted_for_bidding"}
 )
 
+# Requests time out after 10 seconds. Leave ample room for a slow broker.
+LOST_AFTER_NS = 5 * 60 * 1_000_000_000
+
 
 class Reconciliation:
     def __init__(self, deps: ReconciliationPorts):
@@ -75,6 +78,18 @@ class Reconciliation:
             if key in state.inherited:
                 await self.recover(key, body, nested=raw)
 
+    async def never_arrived(self, cid):
+        """A request cannot still be in flight long after its timeout.
+
+        Only applies to an order that Alpaca has never confirmed in any form.
+        """
+        state = self.deps.orders
+        if cid in state.venue_ids or cid in state.bindings:
+            return False
+        owner = await self.deps.persist(self.deps.journal.owner, cid)
+        created = (owner.initial or {}).get("ts_init") if owner else None
+        return created is not None and self.deps.now() - int(created) > LOST_AFTER_NS
+
     async def resume_pending(self):
         if not self.deps.orders.inherited:
             return
@@ -96,9 +111,17 @@ class Reconciliation:
                 if exc.code != 404:
                     raise
                 exc.close()
+                if await self.never_arrived(cid):
+                    log.warning("Order %s never reached Alpaca. Closing it", cid)
+                    order = self.deps.orders.local.get(cid)
+                    if order is not None:
+                        self.deps.events.rejected(
+                            order, "Never reached Alpaca", self.deps.now(), False
+                        )
+                    await self.deps.finish(cid, "rejected")
+                    continue
                 # Unknown POST outcome. Keep the reservation and block new orders.
                 log.error("Alpaca does not know order %s. New orders are blocked", cid)
-                continue
 
     async def _generate_order_status_report(self, c):
         try:

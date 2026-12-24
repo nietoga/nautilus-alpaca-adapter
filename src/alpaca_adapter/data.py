@@ -1,4 +1,5 @@
 import json
+import logging
 from decimal import Decimal
 from urllib.parse import quote
 
@@ -20,11 +21,14 @@ from nautilus_trader.model import (
     TradeId,
     TradeTick,
 )
+from websockets.exceptions import ConnectionClosed
 
 from .history import bar, history
 from .precision import increment
 from .primitives import USD, VENUE, iid, price, qty, stamp
 from .transport import Streaming, Transport
+
+log = logging.getLogger(__name__)
 
 __all__ = [
     "USD",
@@ -131,11 +135,12 @@ class AlpacaData(Streaming, DataClient):
             self.channels[kind].add(sym)
         else:
             self.channels[kind].discard(sym)
-        await self.ws.send(
-            json.dumps(
-                {"action": "subscribe" if enable else "unsubscribe", kind: [sym]}
-            )
-        )
+        request = {"action": "subscribe" if enable else "unsubscribe", kind: [sym]}
+        try:
+            await self.ws.send(json.dumps(request))
+        except ConnectionClosed:
+            # Reconnecting subscribes to everything still listed in channels.
+            log.info("Stream is down. The %s change for %s will follow", kind, sym)
 
     async def _subscribe_quotes(self, c):
         for instrument in c.instrument_ids:

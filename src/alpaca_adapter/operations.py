@@ -13,6 +13,8 @@ from .costs import execution_costs
 from .journal import Journal
 from .ownership import reconcile_allocations
 
+_FINAL = ("canceled", "expired", "filled", "rejected")
+
 
 async def inspect_account(api):
     start = time.time()
@@ -66,6 +68,7 @@ async def emergency_cancel(api):
     orders = await api.request("/orders", status="open", limit=500)
     if len(orders) >= 500:
         raise RuntimeError("Incomplete order list")
+    sent = set()
     confirmed = {aliases.get(cid, cid): venue for cid, venue in venues.items()}
     for row in orders:
         if row["client_order_id"] in pending:
@@ -75,14 +78,19 @@ async def emergency_cancel(api):
 
             verify_identity(pending[row["client_order_id"]], row)
             await api.request("/orders/" + row["id"], "DELETE")
+            sent.add(row["client_order_id"])
     for cid in pending:
-        row = await api.request("/orders:by_client_order_id", client_order_id=cid)
+        for delay in (0.5, 1, 2, 4, 0):
+            row = await api.request("/orders:by_client_order_id", client_order_id=cid)
+            if cid not in sent or row["status"] in _FINAL:
+                break
+            await asyncio.sleep(delay)
         if row["client_order_id"] != cid or (
             cid in confirmed and confirmed[cid] != row["id"]
         ):
             raise RuntimeError("Cancellation identity mismatch")
         journal.record(cid, row)
-        if row["status"] not in ("canceled", "expired", "filled", "rejected"):
+        if row["status"] not in _FINAL:
             raise RuntimeError("Cancellation pending, verify before resuming")
     return {"checked": len(pending)}
 

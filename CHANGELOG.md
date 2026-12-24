@@ -3,6 +3,14 @@
 ## 0.1.2
 
 - Keep trading after a restarted strategy sells part of an earlier holding. Previously every later order in that session was denied with "Reconcile broker and Nautilus positions before trading".
+- Release an order that never reached Alpaca. After a failed submission that Alpaca still does not know five minutes later, the order is reported as rejected. Previously it blocked new orders indefinitely, even after a restart. Linked orders and orders Alpaca ever confirmed still need review.
+- Look up unconfirmed orders again every 15 seconds instead of only after a reconnection.
+- Reconnect when order state becomes inconsistent. Previously new orders could stay blocked until the connection happened to drop.
+- Finish a cancellation check when a request fails. Previously the order could not be canceled again.
+- Accept subscription changes while the stream is reconnecting.
+- Recognize the `stopped`, `suspended` and `calculated` order statuses.
+- Wait for Alpaca to confirm each cancellation in the `cancel` command. Previously it usually reported a pending cancellation as a failure.
+- Log the cause when a stream cannot be restored.
 - Keep API keys out of logs. Previously, enabling DEBUG logging for the whole application recorded the WebSocket login message, including both keys. If you did this, rotate the keys and delete those logs.
 - Log failed reconnections with their cause, and refused logins as errors. Previously the adapter retried them silently. Count them in `alpaca_reconnect_failures_total`.
 - Include Alpaca's explanation when it rejects an order, cancellation or replacement, and the cause when an order is denied because the account could not be checked.

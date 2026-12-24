@@ -96,6 +96,11 @@ class AlpacaExecution(Streaming, ExecutionClient):
 
     def _mark_unsynchronized(self):
         self.ready = False
+        # Reconnecting is what restores a consistent state. Without it, trading
+        # would stay blocked for as long as the current connection lasts.
+        if getattr(self, "ws", None):
+            log.warning("Order state is inconsistent. Reconnecting to restore it")
+            self.create_task(self.ws.close(), "alpaca-resync")
 
     @property
     def commands(self):
@@ -315,6 +320,9 @@ class AlpacaExecution(Streaming, ExecutionClient):
                 previous = {}
                 continue
             try:
+                if self.orders.inherited.keys() - self.orders.venue_ids.keys():
+                    async with self.orders.control:
+                        await self.resume_pending()
                 findings = await self.audit_exposure()
             except (
                 OSError,

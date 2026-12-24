@@ -313,6 +313,12 @@ class Streaming:
                         describe(exc),
                         delay,
                     )
+                except Exception:
+                    await self.ws.close()
+                    if self.api.health:
+                        self.api.health.counts["stream_errors_total"] += 1
+                    log.exception("Alpaca %s stream could not be restored", name)
+                    raise
 
     async def _disconnect(self):
         self.connected(False)
