@@ -1,0 +1,4 @@
+include CHANGELOG.md CONTRIBUTING.md INFRASTRUCTURE.md SECURITY.md uv.lock
+include configs/backtest.toml configs/live.toml configs/paper.toml configs/sandbox.toml configs/stress.toml
+include scripts/check_release.py scripts/verify_adapter.py scripts/verify_restart.py
+include tests/*.py

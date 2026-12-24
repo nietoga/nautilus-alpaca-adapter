@@ -7,6 +7,7 @@ import json
 import logging
 import signal
 from dataclasses import asdict
+from importlib.metadata import version
 from pathlib import Path
 
 import nautilus_trader
@@ -225,6 +226,11 @@ async def dispatch(args):
 def main():
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     p = argparse.ArgumentParser()
+    p.add_argument(
+        "--version",
+        action="version",
+        version="%(prog)s " + version("nautilus-alpaca-adapter"),
+    )
     p.add_argument(
         "command",
         choices=[

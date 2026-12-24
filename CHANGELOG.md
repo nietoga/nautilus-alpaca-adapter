@@ -1,0 +1,12 @@
+# Changelog
+
+## 0.1.0
+
+First public release of the independent NautilusTrader adapter for Alpaca US equities.
+
+- Run strategies in Nautilus backtests, sandbox simulation, Alpaca paper or explicitly enabled live mode.
+- Stream quotes, trades and bars. Download IEX or SIP history into a local catalog for offline replay.
+- Track strategy ownership, reservations, fills and checkpoints in SQLite. Recover supported standalone and linked orders after restarts.
+- Monitor broker exposure and pause new orders when reconciliation fails.
+
+Requires Python 3.14 and NautilusTrader 2.0.0rc11. The broker client targets long-only, whole-share US equities on POSIX systems. Live execution remains unverified. Review the [operations guide](https://github.com/nietoga/nautilus-alpaca-adapter/blob/v0.1.0/INFRASTRUCTURE.md) before submitting orders.

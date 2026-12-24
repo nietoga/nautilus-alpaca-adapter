@@ -1,5 +1,9 @@
 name: Nautilus Alpaca adapter
-on: [push, pull_request]
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -17,10 +21,19 @@ jobs:
         with:
           version: '0.12.5'
       - run: uv sync --locked --no-install-project
-      - run: uv build --wheel
+      - run: uv build
+      - name: Validate release files
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            python scripts/check_release.py --tag "$GITHUB_REF_NAME" > notes.md
+          else
+            python scripts/check_release.py
+          fi
+          sha256sum dist/*.whl dist/*.tar.gz > SHA256SUMS
       - run: uv pip install --no-deps dist/*.whl
       - run: echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
       - run: uv pip check
+      - run: nautilus-alpaca --version
       - name: Verify the installed adapter is isolated
         run: |
           python -I - <<'PY'
@@ -33,7 +46,7 @@ jobs:
           PY
       - run: mypy
       - run: ruff format --check src tests probes scripts
-      - run: ruff check src tests probes scripts/verify_adapter.py scripts/verify_restart.py
+      - run: ruff check src tests probes scripts
       - run: python -m coverage run -m unittest discover -s tests -t . -v
       - run: python -m coverage run --append -m scripts.verify_adapter async --source
       - run: python -m coverage run --append -m scripts.verify_adapter async --source --multi
@@ -47,3 +60,14 @@ jobs:
           python -s scripts/verify_restart.py
       - run: docker build -t nautilus-alpaca:test .
       - run: docker run --rm --network none nautilus-alpaca:test --help
+      - name: Pass tested artifacts to the release jobs
+        if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          if-no-files-found: error
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+            SHA256SUMS
+            notes.md

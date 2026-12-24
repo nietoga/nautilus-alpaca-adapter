@@ -46,3 +46,7 @@ htmlcov/
 .idea/
 .vscode/
 .DS_Store
+
+# Local release verification
+/SHA256SUMS
+/notes.md

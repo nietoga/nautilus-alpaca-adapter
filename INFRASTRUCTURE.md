@@ -281,7 +281,7 @@ resolve inside that environment.
 ```sh
 uv build --wheel
 uv venv .venv-verify --python 3.14
-uv pip install --python .venv-verify/bin/python dist/nautilus_alpaca_adapter-0.1.0-py3-none-any.whl
+uv pip install --python .venv-verify/bin/python dist/nautilus_alpaca_adapter-*.whl
 .venv-verify/bin/python -I scripts/verify_adapter.py sync
 .venv-verify/bin/python -I scripts/verify_adapter.py async
 ```

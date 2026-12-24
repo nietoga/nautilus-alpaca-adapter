@@ -15,6 +15,8 @@ keywords = ["alpaca", "nautilustrader", "equities", "backtesting"]
 classifiers = ["Development Status :: 3 - Alpha", "Programming Language :: Python :: 3.14"]
 
 [project.urls]
+Documentation = "https://github.com/nietoga/nautilus-alpaca-adapter/blob/main/INFRASTRUCTURE.md"
+Changelog = "https://github.com/nietoga/nautilus-alpaca-adapter/releases"
 Repository = "https://github.com/nietoga/nautilus-alpaca-adapter"
 Issues = "https://github.com/nietoga/nautilus-alpaca-adapter/issues"
 
