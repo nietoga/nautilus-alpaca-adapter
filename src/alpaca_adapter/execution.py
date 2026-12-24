@@ -250,10 +250,11 @@ class AlpacaExecution(Streaming, ExecutionClient):
         native: dict[str, Decimal] = {}
         for position in self.cache.positions_open(venue=VENUE):
             symbol = str(position.instrument_id.symbol)
+            # Shares held before a restart sit in an external position. Selling
+            # some of them opens a negative one beside it. Only the net matters.
             quantity = Decimal(str(position.signed_qty))
-            if quantity < 0:
-                return True
             native[symbol] = native.get(symbol, 0) + quantity
+        native = {symbol: net for symbol, net in native.items() if net}
         broker = {p["symbol"]: Decimal(p["qty"]) for p in positions}
         return len(broker) != len(positions) or native != broker
 

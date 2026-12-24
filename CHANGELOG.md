@@ -2,6 +2,7 @@
 
 ## 0.1.2
 
+- Keep trading after a restarted strategy sells part of an earlier holding. Previously every later order in that session was denied with "Reconcile broker and Nautilus positions before trading".
 - Keep API keys out of logs. Previously, enabling DEBUG logging for the whole application recorded the WebSocket login message, including both keys. If you did this, rotate the keys and delete those logs.
 - Log failed reconnections with their cause, and refused logins as errors. Previously the adapter retried them silently. Count them in `alpaca_reconnect_failures_total`.
 - Include Alpaca's explanation when it rejects an order, cancellation or replacement, and the cause when an order is denied because the account could not be checked.
