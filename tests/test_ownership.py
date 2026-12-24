@@ -175,7 +175,7 @@ print(json.dumps([j.allocations(),j.owner('a').metadata]))"""
         c.journal = self.journal
         c.generate_order_rejected = Mock()
 
-        async def pause(host):
+        async def pause(host, limit):
             self.journal.stop.touch()
 
         with (

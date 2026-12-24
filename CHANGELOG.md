@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1
+
+- Keep reconnecting when Alpaca returns a truncated or malformed response. Previously the order stream could stop until the node was restarted.
+- Deny linked orders and reject modifications when a preflight response is damaged or incomplete. Previously the error escaped without an order event.
+- Reserve request capacity for order submissions, replacements and cancellations so that ordinary reads do not use it up.
+- Document installation from PyPI, declare supported operating systems and fix documentation links on the PyPI page.
+
 ## 0.1.0
 
 First public release of the independent NautilusTrader adapter for Alpaca US equities.

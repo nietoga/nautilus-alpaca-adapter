@@ -1,6 +1,7 @@
 """Exercise order boundaries with the actual journal and injected broker faults."""
 
 import asyncio
+from http.client import IncompleteRead
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace as NS
@@ -146,6 +147,15 @@ class ExecutionFailures(IsolatedAsyncioTestCase):
         self.c.api.request.assert_not_awaited()
         self.assertFalse(self.c.journal.pending())
 
+    async def test_unverifiable_broker_state_denies_linked_orders(self):
+        for error in (IncompleteRead(b""), KeyError("cash")):
+            self.c.generate_order_denied.reset_mock()
+            self.c.preflight.side_effect = error
+            await self.c._submit_order_list(self.cmd)
+            self.assertEqual(self.c.generate_order_denied.call_count, 2)
+        self.c.api.request.assert_not_awaited()
+        self.assertFalse(self.c.journal.pending())
+
     async def test_linked_owner_validation(self):
         self.exit.strategy_id = "S-02"
         await self.c._submit_order_list(self.cmd)
@@ -190,13 +200,14 @@ class ExecutionFailures(IsolatedAsyncioTestCase):
         c.orders.canceling.add("entry")
         await c._modify_order(cmd)
         c.orders.canceling.clear()
-        c.preflight.side_effect = ValueError("risk")
-        await c._modify_order(cmd)
+        for error in (ValueError("risk"), IncompleteRead(b""), KeyError("cash")):
+            c.preflight.side_effect = error
+            await c._modify_order(cmd)
         c.orders.executed["entry"] = 1
         await c._modify_order(cmd)
         c.ready = False
         await c._modify_order(cmd)
-        self.assertEqual(c.generate_order_modify_rejected.call_count, 6)
+        self.assertEqual(c.generate_order_modify_rejected.call_count, 8)
         c.api.request.assert_awaited_once()
 
     async def test_uncertain_patch_and_stop(self):

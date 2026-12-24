@@ -7,6 +7,8 @@ import os
 import time
 from collections import deque
 from collections.abc import Coroutine
+from contextlib import nullcontext
+from http.client import HTTPException
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.error import HTTPError
@@ -53,8 +55,14 @@ _windows: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, deque[float]]] 
 )
 log = logging.getLogger(__name__)
 
+# Alpaca allows 200 trading requests per minute. Reads stop at READ_LIMIT so an
+# order write, which can hold the lock that cancellations need, never waits for
+# capacity spent on reads.
+READ_LIMIT = 180
+WRITE_LIMIT = 195
 
-async def throttle(host, limit=180):
+
+async def throttle(host, limit=READ_LIMIT):
     """Share a conservative rolling REST budget per event loop and endpoint."""
     loop = asyncio.get_running_loop()
     times = _windows.setdefault(loop, {}).setdefault(host, deque())
@@ -105,8 +113,13 @@ class Transport:
         )
         if method in ("POST", "PATCH") and self.stop_file and self.stop_file.exists():
             raise SubmissionPaused
-        with build_opener(NoRedirect()).open(request, timeout=10) as response:
-            return json.loads(response.read() or b"null")
+        try:
+            with build_opener(NoRedirect()).open(request, timeout=10) as response:
+                return json.loads(response.read() or b"null")
+        except (HTTPException, ValueError) as exc:
+            # A truncated or malformed reply leaves the outcome unknown, exactly
+            # like a dropped connection. Callers already recover from those.
+            raise ConnectionError("Damaged Alpaca response") from exc
 
     async def request(self, path, method="GET", body=None, *, data=False, **query):
         if (self.read_only or data) and method != "GET":
@@ -114,9 +127,12 @@ class Transport:
         if query:
             path += "?" + urlencode({k: v for k, v in query.items() if v is not None})
         for attempt in range(3):
-            await throttle(DATA if data else self.base)
+            await throttle(
+                DATA if data else self.base,
+                READ_LIMIT if method == "GET" else WRITE_LIMIT,
+            )
             try:
-                async with self.pool:
+                async with self.pool if method == "GET" else nullcontext():
                     if (
                         method in ("POST", "PATCH")
                         and self.write_guard

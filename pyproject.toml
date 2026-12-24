@@ -1,6 +1,6 @@
 [project]
 name = "nautilus-alpaca-adapter"
-version = "0.1.0"
+version = "0.1.1"
 description = "Alpaca US equity clients and simulation infrastructure for NautilusTrader"
 readme = "README.md"
 requires-python = ">=3.14"
@@ -12,7 +12,12 @@ dependencies = [
 license = "MIT"
 license-files = ["LICENSE"]
 keywords = ["alpaca", "nautilustrader", "equities", "backtesting"]
-classifiers = ["Development Status :: 3 - Alpha", "Programming Language :: Python :: 3.14"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3.14",
+]
 
 [project.urls]
 Documentation = "https://github.com/nietoga/nautilus-alpaca-adapter/blob/main/INFRASTRUCTURE.md"

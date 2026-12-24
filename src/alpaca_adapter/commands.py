@@ -293,7 +293,7 @@ class OrderCommands:
                     )
                 ):
                     raise ValueError("Blocked or duplicate order list")
-            except (ValueError, OSError) as exc:
+            except (ValueError, OSError, HTTPException, KeyError) as exc:
                 for order in orders:
                     self.deps.events.denied(order, str(exc))
                 return
@@ -390,7 +390,7 @@ class OrderCommands:
                 await self.deps.preflight(
                     updated, exclude=str(vid), owner=OrderOwner.from_order(order)
                 )
-            except (ValueError, OSError) as exc:
+            except (ValueError, OSError, HTTPException, KeyError) as exc:
                 reject(str(exc))
                 return
             async with self.deps.orders.control:

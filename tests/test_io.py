@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+from http.client import IncompleteRead
 from types import SimpleNamespace as NS
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
@@ -13,7 +14,12 @@ from nautilus_trader.model import BarType, ClientId
 
 from alpaca_adapter.data import AlpacaData, iid
 from alpaca_adapter.health import Health
-from alpaca_adapter.transport import Streaming, SubmissionPaused, Transport
+from alpaca_adapter.transport import (
+    Streaming,
+    SubmissionPaused,
+    Transport,
+    throttle,
+)
 from tests.fixtures import TIME
 
 
@@ -116,6 +122,83 @@ class Connections(IsolatedAsyncioTestCase):
         self.assertFalse(s.ready)
         self.assertEqual(s.api.health.counts["stream_errors_total"], 1)
         other.close.assert_awaited_once()
+
+    async def test_damaged_responses_are_connection_errors(self):
+        with (
+            patch("alpaca_adapter.transport.asyncio.sleep", new_callable=AsyncMock),
+            patch("alpaca_adapter.transport.throttle", new_callable=AsyncMock),
+            patch("alpaca_adapter.transport.build_opener") as opener,
+        ):
+            read = opener.return_value.open.return_value.__enter__.return_value.read
+            for damaged in (
+                {"side_effect": IncompleteRead(b"")},
+                {"return_value": b"{"},
+            ):
+                for method, attempts in (("GET", 3), ("POST", 1), ("DELETE", 1)):
+                    with self.subTest(damaged=damaged, method=method):
+                        read.reset_mock(side_effect=True, return_value=True)
+                        read.configure_mock(**damaged)
+                        with self.assertRaises(ConnectionError):
+                            await self.api.request("/orders", method)
+                        self.assertEqual(read.call_count, attempts)
+
+    async def test_reconnect_survives_damaged_response(self):
+        s = Streaming()
+        s.api = self.api
+        s.is_data = False
+        s.ws = MagicMock(close=AsyncMock())
+        s.api.stream = AsyncMock(return_value=MagicMock(close=AsyncMock()))
+        restored = asyncio.Event()
+
+        async def restore():
+            await s.api.request("/account")
+            restored.set()
+            await asyncio.Event().wait()
+
+        s.restore = restore
+        sleep = asyncio.sleep
+        with (
+            patch("alpaca_adapter.transport.asyncio.sleep", lambda _: sleep(0)),
+            patch("alpaca_adapter.transport.throttle", new_callable=AsyncMock),
+            patch("alpaca_adapter.transport.build_opener") as opener,
+            self.assertLogs("alpaca_adapter.transport"),
+        ):
+            read = opener.return_value.open.return_value.__enter__.return_value.read
+            read.side_effect = [IncompleteRead(b"")] * 3 + [b"{}"]
+            reader = asyncio.create_task(s.read_loop())
+            waiter = asyncio.create_task(restored.wait())
+            try:
+                await asyncio.wait(
+                    (reader, waiter), timeout=5, return_when=asyncio.FIRST_COMPLETED
+                )
+                self.assertTrue(restored.is_set())
+                self.assertFalse(reader.done())
+            finally:
+                reader.cancel()
+                waiter.cancel()
+                await asyncio.gather(reader, waiter, return_exceptions=True)
+
+    async def test_order_writes_bypass_exhausted_read_capacity(self):
+        self.api._request = Mock(return_value={})
+        for _ in range(180):
+            await throttle(self.api.base)
+        for _ in range(6):
+            await self.api.pool.acquire()
+        for method in ("DELETE", "POST", "PATCH"):
+            async with asyncio.timeout(1):
+                await self.api.request("/orders/1", method)
+        self.assertEqual(self.api._request.call_count, 3)
+        for _ in range(6):
+            self.api.pool.release()
+        with self.assertRaises(TimeoutError):
+            async with asyncio.timeout(0.05):
+                await self.api.request("/orders")
+        # The reserve is bounded below the broker's own limit.
+        for _ in range(12):
+            await self.api.request("/orders/1", "DELETE")
+        with self.assertRaises(TimeoutError):
+            async with asyncio.timeout(0.05):
+                await self.api.request("/orders/1", "DELETE")
 
     async def test_native_data_requests_and_subscriptions(self):
         c = object.__new__(AlpacaData)
