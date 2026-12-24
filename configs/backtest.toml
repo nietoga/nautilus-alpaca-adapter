@@ -1,0 +1,3 @@
+mode = "backtest"
+symbols = ["MU"]
+feed = "iex"

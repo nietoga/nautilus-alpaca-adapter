@@ -1,0 +1,26 @@
+services:
+  sandbox:
+    build: .
+    restart: on-failure:5
+    stop_grace_period: 45s
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      ALPACA_PAPER_API_KEY_FILE: /run/secrets/key
+      ALPACA_PAPER_API_SECRET_FILE: /run/secrets/secret
+    secrets: [key, secret]
+    volumes:
+      - journal:/app/state
+      - catalog:/app/data
+      - reports:/app/results
+secrets:
+  key:
+    file: ${ALPACA_PAPER_API_KEY_FILE:-./secrets/key}
+  secret:
+    file: ${ALPACA_PAPER_API_SECRET_FILE:-./secrets/secret}
+volumes:
+  journal:
+  catalog:
+  reports:

@@ -1,0 +1,3 @@
+mode = "sandbox"
+symbols = ["MU"]
+feed = "iex"

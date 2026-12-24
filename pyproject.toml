@@ -1,0 +1,55 @@
+[project]
+name = "nautilus-alpaca-adapter"
+version = "0.1.0"
+description = "Alpaca US equity clients and simulation infrastructure for NautilusTrader"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "nautilus-trader==2.0.0rc11",
+    "pandas>=3.1.2",
+    "websockets>=15",
+]
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["alpaca", "nautilustrader", "equities", "backtesting"]
+classifiers = ["Development Status :: 3 - Alpha", "Programming Language :: Python :: 3.14"]
+
+[project.urls]
+Repository = "https://github.com/nietoga/nautilus-alpaca-adapter"
+Issues = "https://github.com/nietoga/nautilus-alpaca-adapter/issues"
+
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project.scripts]
+nautilus-alpaca = "alpaca_adapter.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+packages = ["alpaca_adapter"]
+
+[dependency-groups]
+dev = [
+    "coverage>=7.18.0",
+    "hypothesis>=6.177.3",
+    "mypy>=2.5.0",
+    "ruff>=0.17.8",
+]
+
+[tool.coverage.run]
+branch = true
+source = ["alpaca_adapter"]
+
+[tool.coverage.report]
+show_missing = true
+
+[tool.mypy]
+check_untyped_defs = true
+warn_unused_ignores = true
+files = ["src/alpaca_adapter"]
+
+[[tool.mypy.overrides]]
+module = "pandas"
+ignore_missing_imports = true

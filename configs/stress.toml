@@ -1,0 +1,6 @@
+mode = "backtest"
+symbols = ["MU"]
+feed = "iex"
+fee_bps = 15
+latency_ms = 50
+slippage_probability = 0.25
