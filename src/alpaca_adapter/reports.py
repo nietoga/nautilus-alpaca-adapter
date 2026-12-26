@@ -40,7 +40,8 @@ STATUS = {
     "canceled": OrderStatus.CANCELED,
     "replaced": OrderStatus.CANCELED,
     "pending_replace": OrderStatus.PENDING_UPDATE,
-    "done_for_day": OrderStatus.EXPIRED,
+    # Execution can resume the next trading day. Alpaca reports expiry separately.
+    "done_for_day": OrderStatus.ACCEPTED,
 }
 
 
@@ -77,6 +78,9 @@ def order_report(row, account, now):
     elif row.get("trail_percent"):
         offset = Decimal(row["trail_percent"]) * 100
         offset_type = TrailingOffsetType.BASIS_POINTS
+    status = STATUS[row["status"]]
+    if row["status"] == "done_for_day" and Decimal(row["filled_qty"]) > 0:
+        status = OrderStatus.PARTIALLY_FILLED
     return OrderStatusReport(
         account,
         iid(row["symbol"]),
@@ -84,7 +88,7 @@ def order_report(row, account, now):
         side(row["side"]),
         getattr(OrderType, kind),
         getattr(TimeInForce, tif),
-        STATUS[row["status"]],
+        status,
         qty(row["qty"] or row["filled_qty"]),
         qty(row["filled_qty"]),
         stamp(row["submitted_at"] or row["created_at"]),

@@ -234,7 +234,7 @@ class Runtime(IsolatedAsyncioTestCase):
         from alpaca_adapter.data import quote_prices
         from alpaca_adapter.reports import fill_report
 
-        bid, ask = quote_prices({"bp": 342.1, "ap": 342.15})
+        bid, ask = quote_prices({"bp": 342.1, "ap": 342.15}, 2)
         self.assertEqual((str(bid), str(ask)), ("342.10", "342.15"))
         uid = "00000000-0000-4000-8000-000000000001"
         activity = dict(

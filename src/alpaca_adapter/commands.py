@@ -192,24 +192,50 @@ class OrderCommands:
             cid = str(c.client_order_id)
             if cid in self.deps.orders.closed or cid in self.deps.orders.canceling:
                 return
-            await self.cancel_current(c)
+            try:
+                await self.cancel_current(c)
+            except Exception as exc:
+                # Without an outcome the strategy would wait on it forever.
+                order = self.deps.orders.local.get(cid)
+                if order is not None and cid not in self.deps.orders.closed:
+                    known = self.deps.orders.venue_ids.get(cid)
+                    self.deps.events.cancel_rejected(
+                        order,
+                        VenueOrderId(known) if known else None,
+                        f"Cannot verify cancellation: {describe(exc)}",
+                        self.deps.now(),
+                    )
+                raise
 
     async def cancel_current(self, c):
         cid = str(c.client_order_id)
         order = self.deps.orders.local.get(cid)
+
+        def deny(target, reason):
+            self.deps.events.cancel_denied(
+                target, reason, self.deps.now(), getattr(c, "command_id", None)
+            )
+
         if order is None:
-            raise ValueError("Cannot cancel an unmanaged order")
+            cached = self.deps.cache.order(ClientOrderId(cid))
+            if cached is None:
+                raise ValueError("Cannot cancel an unknown order")
+            deny(cached, "Cannot cancel an unmanaged order")
+            return
         if getattr(c, "strategy_id", order.strategy_id) != order.strategy_id:
-            raise ValueError("Cannot cancel another strategy's order")
+            deny(order, "Cannot cancel another strategy's order")
+            return
         known = self.deps.orders.venue_ids.get(cid)
         if not known:
-            raise ValueError("Cannot cancel before broker identity is confirmed")
+            deny(order, "Cannot cancel before broker identity is confirmed")
+            return
         if (
             c.venue_order_id
             and str(c.venue_order_id) != known
             and cid not in self.deps.orders.bindings
         ):
-            raise ValueError("Cancellation venue ID mismatch")
+            deny(order, "Cancellation venue ID mismatch")
+            return
         vid = VenueOrderId(known)
         path = "/orders/" + str(vid)
         try:
@@ -217,7 +243,10 @@ class OrderCommands:
         except HTTPError as exc:
             exc.close()
             if exc.code in (404, 422):
-                await self.deps.recover(cid)
+                try:
+                    await self.deps.recover(cid)
+                except (OSError, HTTPException) as check:
+                    log.warning("Cannot check order %s: %s", cid, describe(check))
                 if cid in self.deps.orders.closed:
                     return
             self.deps.events.cancel_rejected(
@@ -230,7 +259,11 @@ class OrderCommands:
                 cid,
                 describe(exc),
             )
-            await self.deps.recover(cid)
+            try:
+                await self.deps.recover(cid)
+            except (OSError, HTTPException) as check:
+                # The request may have worked. Keep checking in the background.
+                log.warning("Cannot check order %s: %s", cid, describe(check))
             if cid in self.deps.orders.closed:
                 return
         self.deps.orders.canceling.add(cid)
@@ -244,14 +277,14 @@ class OrderCommands:
             try:
                 row = await self.deps.api.request(path)
                 await self.deps.update(self.deps.orders.logical(row))
-            except (OSError, HTTPException) as exc:
+            except Exception as exc:  # noqa: BLE001 - A result must still follow.
                 log.warning("Cannot check canceled order %s: %s", cid, describe(exc))
             if cid in self.deps.orders.closed:
                 return
 
         try:
             await self.deps.recover(cid)
-        except (OSError, HTTPException) as exc:
+        except Exception as exc:  # noqa: BLE001 - A result must still follow.
             log.warning("Cannot check canceled order %s: %s", cid, describe(exc))
         if cid not in self.deps.orders.closed:
             # Forget the attempt, or a later cancellation would be ignored.
@@ -281,7 +314,11 @@ class OrderCommands:
                 and c.order_side != o.side
             ):
                 continue
-            await self._cancel_order(o)
+            try:
+                await self._cancel_order(o)
+            except Exception:
+                # One failure must not leave the remaining orders working.
+                log.exception("Cancellation of %s failed", key)
 
     async def _submit_order_list(self, command):
         from .linked import linked_payload, match_group

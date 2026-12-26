@@ -10,7 +10,6 @@ from urllib.error import HTTPError
 
 import websockets
 
-from alpaca_adapter.data import AlpacaData
 from alpaca_adapter.health import Health
 from alpaca_adapter.journal import Journal
 from alpaca_adapter.operations import emergency_cancel
@@ -20,7 +19,7 @@ from alpaca_adapter.primitives import iid
 from alpaca_adapter.reconciliation import LOST_AFTER_NS
 from alpaca_adapter.reports import order_report
 from alpaca_adapter.transport import Streaming
-from tests.fixtures import ROW, execution, market
+from tests.fixtures import ROW, data_client, execution, market
 
 
 def absent():
@@ -90,9 +89,8 @@ class Unattended(IsolatedAsyncioTestCase):
         c.generate_order_cancel_rejected.assert_called_once()
 
     async def test_subscription_survives_a_closed_stream(self):
-        d = AlpacaData.__new__(AlpacaData)
+        d = data_client()
         d.channels = {"quotes": set()}
-        d.api = SimpleNamespace(health=Health(True, 60))
         closed = websockets.ConnectionClosedError(None, None)
         d.ws = MagicMock(send=AsyncMock(side_effect=closed))
         await d.change("quotes", iid("MU"), True)

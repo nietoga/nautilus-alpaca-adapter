@@ -1,5 +1,7 @@
 """Shared equity identifiers and native scalar conversions."""
 
+from decimal import ROUND_HALF_EVEN, Decimal
+
 import pandas as pd
 from nautilus_trader.model import Currency, InstrumentId, Price, Quantity, Symbol, Venue
 
@@ -16,6 +18,14 @@ def iid(symbol):
 
 def price(value):
     return Price.from_str(str(value))
+
+
+def market_price(value, digits):
+    """Round a feed price to the precision its Nautilus instrument declares."""
+    unit = Decimal(1).scaleb(-digits)
+    return price(
+        format(Decimal(str(value)).quantize(unit, rounding=ROUND_HALF_EVEN), "f")
+    )
 
 
 def qty(value):

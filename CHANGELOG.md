@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.3
+
+- Round streamed and historical prices to the instrument's precision. Previously the sandbox matching engine skipped trades and bars such as `100.1`. Sub-penny prices are rounded unless `tick_sizes` declares a finer increment.
+- Stamp bars with their closing time, as Nautilus expects. Previously `ts_event` held the opening time. Daily bars use the exchange close, including half days. Historical requests omit the bar still in progress.
+- Report the result of every cancellation. Previously a cancellation whose lookup also failed produced no event. Local refusals now arrive as `OrderCancelDenied`.
+- Continue canceling the remaining orders when one cancellation fails.
+- Keep `done_for_day` orders open. Previously they were reported as expired, although a GTC order can resume the next trading day.
+- Reconcile accounts with 500 or more orders in the lookback window. Previously the node could not start.
+- Keep streaming when Alpaca refuses a subscription. Previously all market data stopped until the node was restarted. Readiness stays false while requested data is missing. Other stream errors cause a reconnection.
+- Load the instrument before subscribing to or requesting a symbol outside the configured list.
+
 ## 0.1.2
 
 - Keep trading after a restarted strategy sells part of an earlier holding. Previously every later order in that session was denied with "Reconcile broker and Nautilus positions before trading".
