@@ -1,6 +1,6 @@
 import json
 import logging
-from decimal import Decimal
+from collections import deque
 from urllib.parse import quote
 
 from nautilus_trader.live import (
@@ -23,9 +23,9 @@ from nautilus_trader.model import (
 )
 from websockets.exceptions import ConnectionClosed
 
-from .history import bar, history
+from .history import bar, history, session_closes, session_day
 from .precision import increment
-from .primitives import USD, VENUE, iid, price, qty, stamp
+from .primitives import USD, VENUE, iid, market_price, price, qty, stamp
 from .transport import Streaming, Transport
 
 log = logging.getLogger(__name__)
@@ -44,10 +44,13 @@ __all__ = [
 ]
 
 
-def quote_prices(row) -> tuple[Price, Price]:
-    bid, ask = (Decimal(str(row[key])) for key in ("bp", "ap"))
-    digits = max(2, -int(bid.as_tuple().exponent), -int(ask.as_tuple().exponent))
-    return price(f"{bid:.{digits}f}"), price(f"{ask:.{digits}f}")
+# Alpaca refuses these requests and leaves the connection and its other
+# subscriptions unchanged.
+REFUSED_REQUESTS = frozenset({400, 405, 409, 410})
+
+
+def quote_prices(row, digits) -> tuple[Price, Price]:
+    return market_price(row["bp"], digits), market_price(row["ap"], digits)
 
 
 class AlpacaInstruments(InstrumentProvider):
@@ -93,6 +96,8 @@ class AlpacaData(Streaming, DataClient):
         self.bars = {}
         self.channels["statuses"] = set()
         self.confirmed: dict[str, set[str]] = {k: set() for k in self.channels}
+        # Alpaca answers every request once and in order.
+        self.requests: deque[tuple[str, str] | None] = deque()
         for name in self.config.instrument_provider.load_ids or []:
             await self.load(InstrumentId.from_str(name))
         await self.start_stream(True)
@@ -107,13 +112,29 @@ class AlpacaData(Streaming, DataClient):
             await provider.load_async(instrument_id)
         self._handle_instrument(provider.find(instrument_id))
 
+    def digits(self, instrument_id) -> int:
+        provider = self.instrument_provider
+        instrument = provider.find(instrument_id) if provider else None
+        if instrument is None:
+            raise RuntimeError(f"Missing instrument {instrument_id}")
+        return instrument.price_precision  # type: ignore[attr-defined]
+
+    async def define(self, instrument_id) -> int:
+        """Publish an instrument before its first data and return its precision."""
+        provider = self.instrument_provider
+        if provider is None or provider.find(instrument_id) is None:
+            await self.load(instrument_id)
+        return self.digits(instrument_id)
+
     async def _subscribe_instrument(self, command):
         for instrument in command.instrument_ids:
             await self.load(instrument)
 
     async def restore(self):
         self.confirmed = {k: set() for k in self.channels}
+        self.requests.clear()
         if any(self.channels.values()):
+            self.requests.append(None)
             await self.ws.send(
                 json.dumps(
                     {
@@ -125,6 +146,8 @@ class AlpacaData(Streaming, DataClient):
 
     async def change(self, kind, instrument, enable):
         sym = str(instrument.symbol)
+        if enable:
+            await self.define(instrument)
         if self.api.health:
             if enable:
                 self.api.health.subscriptions.add((kind, sym))
@@ -136,11 +159,32 @@ class AlpacaData(Streaming, DataClient):
         else:
             self.channels[kind].discard(sym)
         request = {"action": "subscribe" if enable else "unsubscribe", kind: [sym]}
+        entry = (kind, sym) if enable else None
+        self.requests.append(entry)
         try:
             await self.ws.send(json.dumps(request))
         except ConnectionClosed:
             # Reconnecting subscribes to everything still listed in channels.
             log.info("Stream is down. The %s change for %s will follow", kind, sym)
+
+    def refused(self, row):
+        """Forget a refused subscription so reconnecting does not repeat it.
+
+        Health keeps expecting it. Readiness stays false for the missing data.
+        """
+        if row.get("code") not in REFUSED_REQUESTS:
+            raise ConnectionError(f"Alpaca stream error: {row.get('msg')}")
+        request = self.requests.popleft() if self.requests else None
+        if request:
+            kind, sym = request
+            self.channels[kind].discard(sym)
+        log.error(
+            "Alpaca refused a stream request for %s: %s",
+            " ".join(request) if request else "existing subscriptions",
+            row.get("msg"),
+        )
+        if self.api.health:
+            self.api.health.counts["stream_errors_total"] += 1
 
     async def _subscribe_quotes(self, c):
         for instrument in c.instrument_ids:
@@ -174,6 +218,8 @@ class AlpacaData(Streaming, DataClient):
         for row in rows:
             kind = row["T"]
             if kind == "subscription":
+                if self.requests:
+                    self.requests.popleft()
                 self.confirmed = {k: set(row.get(k, [])) for k in self.channels}
                 if getattr(self, "api", None) and self.api.health:
                     self.api.health.confirmed = {
@@ -181,7 +227,8 @@ class AlpacaData(Streaming, DataClient):
                     }
                 continue
             if kind == "error":
-                raise RuntimeError(row.get("msg"))
+                self.refused(row)
+                continue
             if kind == "s" and self.api.health:
                 if row["sc"] in ("T", "3"):
                     self.api.health.halted.discard(row["S"])
@@ -196,13 +243,14 @@ class AlpacaData(Streaming, DataClient):
             sym = row["S"]
             now = self.clock.timestamp_ns()
             t = stamp(row["t"])
+            digits = self.digits(iid(sym))
             tick: QuoteTick | TradeTick | Bar
             if kind == "q":
                 if not 0 < row["bp"] <= row["ap"] or min(row["bs"], row["as"]) <= 0:
                     continue
                 tick = QuoteTick(
                     iid(sym),
-                    *quote_prices(row),
+                    *quote_prices(row, digits),
                     qty(row["bs"]),
                     qty(row["as"]),
                     t,
@@ -211,7 +259,7 @@ class AlpacaData(Streaming, DataClient):
             elif kind == "t":
                 tick = TradeTick(
                     iid(sym),
-                    price(row["p"]),
+                    market_price(row["p"], digits),
                     qty(row["s"]),
                     AggressorSide.NO_AGGRESSOR,
                     TradeId(str(row["i"])),
@@ -219,7 +267,8 @@ class AlpacaData(Streaming, DataClient):
                     now,
                 )
             elif sym in self.bars:
-                tick = bar(self.bars[sym], row, now)
+                tick = bar(self.bars[sym], row, now, digits)
+                t = tick.ts_event
             else:
                 continue
             if getattr(self, "api", None) and self.api.health:
@@ -239,6 +288,7 @@ class AlpacaData(Streaming, DataClient):
 
     async def _ticks(self, c, kind, response):
         instrument = c.instrument_id
+        digits = await self.define(instrument)
         rows = await history(
             self.api,
             str(instrument.symbol),
@@ -255,7 +305,7 @@ class AlpacaData(Streaming, DataClient):
                 ticks.append(
                     QuoteTick(
                         instrument,
-                        *quote_prices(r),
+                        *quote_prices(r, digits),
                         qty(r["bs"]),
                         qty(r["as"]),
                         stamp(r["t"]),
@@ -266,7 +316,7 @@ class AlpacaData(Streaming, DataClient):
                 ticks.append(
                     TradeTick(
                         instrument,
-                        price(r["p"]),
+                        market_price(r["p"], digits),
                         qty(r["s"]),
                         AggressorSide.NO_AGGRESSOR,
                         TradeId(str(r["i"])),
@@ -280,6 +330,7 @@ class AlpacaData(Streaming, DataClient):
 
     async def _request_bars(self, c):
         bt = c.bar_type
+        digits = await self.define(bt.instrument_id)
         frame = {"1-MINUTE-LAST": "1Min", "1-DAY-LAST": "1Day", "1-HOUR-LAST": "1Hour"}[
             str(bt.spec)
         ]
@@ -293,12 +344,18 @@ class AlpacaData(Streaming, DataClient):
             limit=c.limit,
             feed=self.api.feed,
         )
+        closes = await session_closes(self.api, rows) if frame == "1Day" else {}
         now = self.clock.timestamp_ns()
+        bars = [
+            bar(bt, r, now, digits, closes[session_day(r)] if closes else None)
+            for r in rows
+        ]
         self._handle_response(
             BarsResponse(
                 self.client_id,
                 bt,
-                [bar(bt, x, now) for x in rows[: c.limit or None]],
+                # Alpaca includes the interval still in progress.
+                [b for b in bars if b.ts_event <= now],
                 c.request_id,
                 now,
             )

@@ -231,9 +231,13 @@ class SharedAccount(IsolatedAsyncioTestCase):
             venue_order_id="broker-order-1",
             strategy_id=StrategyId("ALGO-002"),
         )
-        for fn in (self.c._cancel_order, self.c._modify_order):
-            with self.assertRaises(ValueError):
-                await fn(cmd)
+        with self.assertRaises(ValueError):
+            await self.c._modify_order(cmd)
+        requests = self.c.api.request.await_count
+        self.c.generate_order_cancel_denied = Mock()
+        await self.c._cancel_order(cmd)
+        self.c.generate_order_cancel_denied.assert_called_once()
+        self.assertEqual(self.c.api.request.await_count, requests)
         self.c.orders.local["order-2"] = order(2, OrderSide.BUY)
         handler = self.c.commands
         handler._cancel_order = AsyncMock()
@@ -501,9 +505,11 @@ class SharedAccount(IsolatedAsyncioTestCase):
         cmd.strategy_id = cached.strategy_id
         cmd.instrument_id = cached.instrument_id
         cmd.order_side = OrderSide.BUY
-        for method in (c._modify_order, c._cancel_order):
-            with self.assertRaisesRegex(ValueError, "unmanaged"):
-                await method(cmd)
+        with self.assertRaisesRegex(ValueError, "unmanaged"):
+            await c._modify_order(cmd)
+        c.generate_order_cancel_denied = Mock()
+        await c._cancel_order(cmd)
+        self.assertIn("unmanaged", c.generate_order_cancel_denied.call_args.args[1])
         await c._cancel_all_orders(cmd)
         c.api.request.assert_not_awaited()
 

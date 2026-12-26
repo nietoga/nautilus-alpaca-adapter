@@ -1,19 +1,24 @@
+from collections import deque
 from unittest.mock import AsyncMock, Mock, patch
 
 from nautilus_trader.core import UUID4
 from nautilus_trader.live import ExecutionClientConfig
 from nautilus_trader.model import (
+    ClientId,
     ClientOrderId,
+    Equity,
     MarketOrder,
     OrderSide,
     StrategyId,
+    Symbol,
     TimeInForce,
     TraderId,
 )
 
+from alpaca_adapter.data import AlpacaData
 from alpaca_adapter.execution import AlpacaExecutionFactory
 from alpaca_adapter.health import Health
-from alpaca_adapter.primitives import iid, qty
+from alpaca_adapter.primitives import USD, iid, price, qty
 
 TIME = "2026-12-01T14:30:00.123456789Z"
 ROW = {
@@ -77,8 +82,31 @@ def execution():
     client._handle_report = Mock()
     client.generate_order_denied = Mock()
     client.generate_order_rejected = Mock()
+    client.generate_order_cancel_denied = Mock()
     client.generate_order_cancel_rejected = Mock()
     client.generate_order_modify_rejected = Mock()
     client.generate_order_expired = Mock()
     client.generate_order_updated = Mock()
+    return client
+
+
+def equity(symbol="MU"):
+    return Equity(iid(symbol), Symbol(symbol), USD, 2, price("0.01"), 0, 0)
+
+
+def data_client(now=1, symbols=("MU",)):
+    """A data client with two-decimal instruments and no connection."""
+    client = object.__new__(AlpacaData)
+    client.client_id = ClientId("ALPACA")
+    client.clock = Mock(timestamp_ns=Mock(return_value=now))
+    client.api = Mock(request=AsyncMock(), feed="iex", health=Health(True, 60))
+    client.ws = Mock(send=AsyncMock())
+    client.channels = {k: set() for k in ("quotes", "trades", "bars", "statuses")}
+    client.requests = deque()
+    client.bars = {}
+    known = {iid(s): equity(s) for s in symbols}
+    client.instrument_provider = Mock(find=known.get)
+    client._handle_data = Mock()
+    client._handle_response = Mock()
+    client._handle_instrument = Mock()
     return client

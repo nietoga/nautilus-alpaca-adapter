@@ -2,7 +2,7 @@ import asyncio
 import json
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 from nautilus_trader.model import (
     AccountId,
@@ -14,10 +14,9 @@ from nautilus_trader.model import (
     TradeTick,
 )
 
-from alpaca_adapter.data import AlpacaData
 from alpaca_adapter.order_payload import payload
 from alpaca_adapter.reports import fill_report, order_report, position_report
-from tests.fixtures import ROW, TIME, execution, market
+from tests.fixtures import ROW, TIME, data_client, execution, market
 
 
 class Adapter(IsolatedAsyncioTestCase):
@@ -99,12 +98,9 @@ class Adapter(IsolatedAsyncioTestCase):
         self.assertEqual(str(f.last_qty), "2")
 
     async def test_iex_events_and_resubscription(self):
-        c = object.__new__(AlpacaData)
-        c.clock = Mock(timestamp_ns=Mock(return_value=1))
-        c.ws = Mock(send=AsyncMock())
+        c = data_client()
         c.channels = {"bars": {"MU"}, "quotes": {"MU"}, "trades": {"MU"}}
         c.bars = {"MU": BarType.from_str("MU.ALPACA-1-MINUTE-LAST-EXTERNAL")}
-        c._handle_data = Mock()
         await c.restore()
         self.assertEqual(json.loads(c.ws.send.call_args.args[0])["quotes"], ["MU"])
         await c.consume(

@@ -21,7 +21,7 @@ from alpaca_adapter.data import AlpacaData, AlpacaDataFactory
 from alpaca_adapter.execution import AlpacaExecution, AlpacaExecutionFactory
 from alpaca_adapter.history import daily_history
 from alpaca_adapter.precision import tick_price, validate_prices
-from tests.fixtures import ROW, execution
+from tests.fixtures import ROW, data_client, execution
 
 
 class Compatibility(IsolatedAsyncioTestCase):
@@ -146,7 +146,7 @@ class Compatibility(IsolatedAsyncioTestCase):
         self.assertNotIn("order-1", c.orders.closed)
 
     async def test_subscription_ack(self):
-        c = object.__new__(AlpacaData)
+        c = data_client()
         c.channels = {"bars": set(), "quotes": {"MU"}, "trades": set()}
         await c.consume([{"T": "subscription", "quotes": ["MU"]}])
         self.assertEqual(c.confirmed, c.channels)

@@ -111,6 +111,13 @@ Live subscriptions cover quotes, trades, trading status and one-minute bars.
 Use `stale_seconds` for the maximum acceptable age of subscribed data. Closed
 markets and illiquid instruments can legitimately leave readiness false.
 
+Prices are rounded to the instrument's precision, two decimals by default. Set
+`tick_sizes` for symbols that quote in finer increments. Bars carry their closing
+time in `ts_event`. Daily bars use the exchange close. Historical bar requests
+omit the interval still in progress. When Alpaca refuses a subscription the
+remaining data keeps flowing and readiness stays false. Subscribe again after
+resolving the cause, since reconnecting does not repeat a refused request.
+
 ```sh
 uv run nautilus-alpaca sync --config configs/backtest.toml --start 2026-11-27 --end 2026-11-27
 uv run nautilus-alpaca actions --config configs/backtest.toml --start 2026-06-30 --end 2026-11-30 --output results/actions.json

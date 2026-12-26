@@ -84,6 +84,7 @@ class AlpacaExecution(Streaming, ExecutionClient):
                 accepted=self.generate_order_accepted,
                 rejected=self.generate_order_rejected,
                 denied=self.generate_order_denied,
+                cancel_denied=self.generate_order_cancel_denied,
                 cancel_rejected=self.generate_order_cancel_rejected,
                 modify_rejected=self.generate_order_modify_rejected,
                 canceled=self.generate_order_canceled,

@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
+    from nautilus_trader.core import UUID4
     from nautilus_trader.model import (
         ClientOrderId,
         InstrumentId,
@@ -96,6 +97,7 @@ class EventPort:
     accepted: Callable[[object, VenueOrderId, int], None]
     denied: Callable[[object, str], None]
     rejected: Callable[[object, str, int, bool], None]
+    cancel_denied: Callable[[object, str, int, UUID4 | None], None]
     cancel_rejected: Callable[[object, VenueOrderId | None, str, int], None]
     modify_rejected: Callable[[object, VenueOrderId | None, str, int], None]
     canceled: Callable[[object, VenueOrderId | None, int], None]

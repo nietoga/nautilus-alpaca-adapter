@@ -10,7 +10,7 @@ from nautilus_trader.model import VenueOrderId
 from .linked import match_group
 from .ownership import AllocationFill, managed_positions, verify_identity
 from .ports import ReconciliationPorts
-from .primitives import iid
+from .primitives import iid, stamp
 from .recovery import rebuild
 from .reports import fill_report, iso, order_report, position_report, reportable
 
@@ -21,6 +21,9 @@ log = logging.getLogger(__name__)
 _REGISTERABLE = frozenset(
     {"new", "pending_new", "partially_filled", "accepted", "accepted_for_bidding"}
 )
+
+# The most orders Alpaca returns at once.
+ORDER_PAGE = 500
 
 # Requests time out after 10 seconds. Leave ample room for a slow broker.
 LOST_AFTER_NS = 5 * 60 * 1_000_000_000
@@ -152,27 +155,42 @@ class Reconciliation:
         if report:
             self.deps.events.report(report)
 
+    async def orders(self, status, symbols, after=None, until=None):
+        """Read every matching order, newest first."""
+        result: dict[str, dict] = {}
+        window = {"after": after, "until": until}
+        while True:
+            page = await self.deps.api.request(
+                "/orders",
+                status=status,
+                symbols=symbols,
+                limit=ORDER_PAGE,
+                direction="desc",
+                **window,
+            )
+            fresh = [r for r in page if r["id"] not in result]
+            if page and not fresh:
+                raise RuntimeError("Repeated order page")
+            # The cursor cannot be combined with a window. Apply the start here.
+            recent = [
+                r
+                for r in fresh
+                if after is None
+                or stamp(r["submitted_at"] or r["created_at"]) > stamp(after)
+            ]
+            result.update((r["id"], r) for r in recent)
+            if len(page) < ORDER_PAGE or len(recent) < len(fresh):
+                return list(result.values())
+            window = {"before_order_id": page[-1]["id"]}
+
     async def _generate_order_status_reports(self, c):
-        rows = await self.deps.api.request(
-            "/orders",
-            status="open" if c.open_only else "all",
-            limit=500,
-            after=iso(c.start),
-            until=iso(c.end),
-            symbols=str(c.instrument_id.symbol) if c.instrument_id else None,
+        symbols = str(c.instrument_id.symbol) if c.instrument_id else None
+        rows = await self.orders(
+            "open" if c.open_only else "all", symbols, iso(c.start), iso(c.end)
         )
-        if len(rows) == 500:
-            raise RuntimeError("Narrow reconciliation window to fewer than 500 orders")
         if c.start is not None and c.end is None and not c.open_only:
             # A GTC order may predate the lookback. Reconcile every open order.
-            opened = await self.deps.api.request(
-                "/orders",
-                status="open",
-                limit=500,
-                symbols=str(c.instrument_id.symbol) if c.instrument_id else None,
-            )
-            if len(opened) == 500:
-                raise RuntimeError("Incomplete open-order reconciliation")
+            opened = await self.orders("open", symbols)
             rows = list({r["id"]: r for r in rows + opened}.values())
 
         return [

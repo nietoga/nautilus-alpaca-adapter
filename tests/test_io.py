@@ -10,9 +10,9 @@ from unittest.mock import AsyncMock, MagicMock, Mock, patch
 from urllib.error import HTTPError
 
 from nautilus_trader.core import UUID4
-from nautilus_trader.model import BarType, ClientId
+from nautilus_trader.model import BarType
 
-from alpaca_adapter.data import AlpacaData, iid
+from alpaca_adapter.data import iid
 from alpaca_adapter.health import Health
 from alpaca_adapter.transport import (
     Streaming,
@@ -20,7 +20,7 @@ from alpaca_adapter.transport import (
     Transport,
     throttle,
 )
-from tests.fixtures import TIME
+from tests.fixtures import TIME, data_client
 
 
 class Connections(IsolatedAsyncioTestCase):
@@ -201,14 +201,8 @@ class Connections(IsolatedAsyncioTestCase):
                 await self.api.request("/orders/1", "DELETE")
 
     async def test_native_data_requests_and_subscriptions(self):
-        c = object.__new__(AlpacaData)
+        c = data_client(now=10)
         c.api = self.api
-        c.client_id = ClientId("ALPACA")
-        c.clock = Mock(timestamp_ns=Mock(return_value=10))
-        c._handle_response = Mock()
-        c.ws = AsyncMock()
-        c.channels = {k: set() for k in ("quotes", "trades", "bars", "statuses")}
-        c.bars = {}
         bt = BarType.from_str("MU.ALPACA-1-MINUTE-LAST-EXTERNAL")
         cmd = NS(
             instrument_ids=[iid("MU")],
@@ -231,7 +225,7 @@ class Connections(IsolatedAsyncioTestCase):
         self.assertIn("MU", self.api.health.halted)
         await c.consume([{"T": "s", "S": "MU", "sc": "T"}, {"T": "unknown"}])
         self.assertFalse(self.api.health.halted)
-        with self.assertRaises(RuntimeError):
+        with self.assertRaises(ConnectionError):
             await c.consume([{"T": "error", "msg": "limit"}])
         with self.assertRaises(ValueError):
             await c._subscribe_bars(

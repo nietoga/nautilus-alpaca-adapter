@@ -8,15 +8,49 @@ from nautilus_trader.model import Bar
 from nautilus_trader.persistence import ParquetDataCatalog
 
 from .precision import increment, tick_price
-from .primitives import price, qty, stamp
+from .primitives import market_price, price, qty, stamp
 from .symbols import validate_symbol
 
-__all__ = ["bar", "daily_history", "history", "price", "qty", "stamp"]
+__all__ = [
+    "bar",
+    "daily_history",
+    "history",
+    "price",
+    "qty",
+    "session_closes",
+    "session_day",
+    "stamp",
+]
+
+INTERVALS = {
+    "1-MINUTE-LAST": 60 * 1_000_000_000,
+    "1-HOUR-LAST": 3600 * 1_000_000_000,
+}
 
 
-def bar(bt, row, now):
-    o, h, l, c = (price(row[k]) for k in "ohlc")
-    return Bar(bt, o, h, l, c, qty(row["v"]), stamp(row["t"]), now)
+def bar(bt, row, now, digits, closed=None):
+    """Alpaca labels a bar with its start. Nautilus expects the close."""
+    if closed is None:
+        closed = stamp(row["t"]) + INTERVALS[str(bt.spec)]
+    o, h, l, c = (market_price(row[k], digits) for k in "ohlc")
+    return Bar(bt, o, h, l, c, qty(row["v"]), closed, now)
+
+
+def session_day(row):
+    return str(pd.Timestamp(row["t"]).tz_convert("America/New_York").date())
+
+
+async def session_closes(api, rows):
+    """Map each daily bar's session to its exchange close, including half days."""
+    if not rows:
+        return {}
+    days = [session_day(row) for row in rows]
+    return {
+        r["date"]: pd.Timestamp(
+            r["date"] + " " + r["close"], tz="America/New_York"
+        ).value
+        for r in await api.request("/calendar", start=min(days), end=max(days))
+    }
 
 
 async def history(

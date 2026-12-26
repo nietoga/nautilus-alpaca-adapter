@@ -163,10 +163,10 @@ print(json.dumps([j.allocations(),j.owner('a').metadata]))"""
     async def test_wrong_venue_is_never_canceled(self):
         c = execution()
         c.orders.venue_ids["order-1"] = "venue-1"
-        with self.assertRaises(ValueError):
-            await c._cancel_order(
-                SimpleNamespace(client_order_id="order-1", venue_order_id="wrong")
-            )
+        await c._cancel_order(
+            SimpleNamespace(client_order_id="order-1", venue_order_id="wrong")
+        )
+        c.generate_order_cancel_denied.assert_called_once()
         c.api.request.assert_not_called()
 
     async def test_paused_while_throttled(self):
