@@ -86,6 +86,7 @@ class AlpacaExecution(Streaming, ExecutionClient):
                 denied=self.generate_order_denied,
                 cancel_denied=self.generate_order_cancel_denied,
                 cancel_rejected=self.generate_order_cancel_rejected,
+                modify_denied=self.generate_order_modify_denied,
                 modify_rejected=self.generate_order_modify_rejected,
                 canceled=self.generate_order_canceled,
                 expired=self.generate_order_expired,
@@ -446,8 +447,8 @@ class AlpacaExecution(Streaming, ExecutionClient):
     async def _cancel_order(self, c):
         return await self.commands._cancel_order(c)
 
-    async def confirm_cancel(self, cid, path):
-        return await self.commands.confirm_cancel(cid, path)
+    async def confirm_cancel(self, cid, path, command_id=None):
+        return await self.commands.confirm_cancel(cid, path, command_id)
 
     async def _cancel_all_orders(self, c):
         return await self.commands._cancel_all_orders(c)

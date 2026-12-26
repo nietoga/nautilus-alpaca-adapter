@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import logging
 from decimal import Decimal
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -21,7 +22,9 @@ from nautilus_trader.model import (
 from nautilus_trader.persistence import ParquetDataCatalog
 
 from .history import history
-from .primitives import iid, price, qty, stamp
+from .primitives import SHARES_SINCE, iid, price, qty, quote_size, stamp
+
+log = logging.getLogger(__name__)
 
 
 class Source(Protocol):
@@ -74,8 +77,8 @@ class AlpacaSource:
                         iid(symbol),
                         price(f"{row['bp']:.6f}"),
                         price(f"{row['ap']:.6f}"),
-                        qty(row["bs"]),
-                        qty(row["as"]),
+                        quote_size(row["bs"], t),
+                        quote_size(row["as"], t),
                         t,
                         t,
                     )
@@ -169,6 +172,15 @@ def digest(path):
     return h.hexdigest()
 
 
+def in_round_lots(meta, kind):
+    """Earlier versions stored Alpaca's quote sizes without converting them."""
+    return (
+        kind == "quotes"
+        and meta.get("sizes") != "shares"
+        and meta["open"] < SHARES_SINCE
+    )
+
+
 class Catalog:
     def __init__(self, root, feed):
         if feed not in ("iex", "sip"):
@@ -194,6 +206,12 @@ class Catalog:
         rows = getattr(db, "query_" + kind)([str(iid(symbol))])
         if not rows or len(rows) != meta["rows"]:
             raise ValueError("Incomplete partition")
+        if in_round_lots(meta, kind):
+            log.warning(
+                "%s quote sizes on %s are in round lots. Run sync to convert them",
+                symbol,
+                day,
+            )
         return rows, meta
 
     async def sync(
@@ -220,7 +238,9 @@ class Catalog:
             async with lock:
                 if not refresh:
                     try:
-                        return self.read(symbol, day, kind)[1]
+                        meta = self.read(symbol, day, kind)[1]
+                        if not in_round_lots(meta, kind):
+                            return meta
                     except OSError, KeyError, ValueError:
                         pass
                 rows = await source.ticks(symbol, kind, opening, closing)
@@ -246,6 +266,8 @@ class Catalog:
                     "open": opening.value,
                     "close": closing.value,
                 }
+                if kind == "quotes":
+                    meta["sizes"] = "shares"
                 with NamedTemporaryFile(mode="w", dir=folder, delete=False) as tmp:
                     json.dump(meta, tmp)
                 Path(tmp.name).replace(folder / "current.json")
