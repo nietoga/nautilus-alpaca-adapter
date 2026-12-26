@@ -19,7 +19,14 @@ log = logging.getLogger(__name__)
 # Alpaca may acknowledge a new order before routing it. Held exits require
 # separate validation through their nested parent.
 _REGISTERABLE = frozenset(
-    {"new", "pending_new", "partially_filled", "accepted", "accepted_for_bidding"}
+    {
+        "new",
+        "pending_new",
+        "partially_filled",
+        "accepted",
+        "accepted_for_bidding",
+        "done_for_day",
+    }
 )
 
 # The most orders Alpaca returns at once.

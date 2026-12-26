@@ -207,10 +207,12 @@ class Connections(IsolatedAsyncioTestCase):
         cmd = NS(
             instrument_ids=[iid("MU")],
             bar_types=[bt],
-            instrument_id=iid("MU"),
             bar_type=bt,
             start=None,
             end=None,
+            start_ns=None,
+            end_ns=None,
+            params=None,
             limit=1,
             request_id=UUID4(),
         )

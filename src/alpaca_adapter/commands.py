@@ -6,6 +6,7 @@ import time
 from decimal import Decimal
 from http.client import HTTPException
 from json import JSONDecodeError
+from types import SimpleNamespace
 from urllib.error import HTTPError
 
 from nautilus_trader.model import (
@@ -204,17 +205,18 @@ class OrderCommands:
                         VenueOrderId(known) if known else None,
                         f"Cannot verify cancellation: {describe(exc)}",
                         self.deps.now(),
+                        getattr(c, "command_id", None),
                     )
                 raise
 
     async def cancel_current(self, c):
         cid = str(c.client_order_id)
         order = self.deps.orders.local.get(cid)
+        # Nautilus resolves a pending command only when its ID matches.
+        command_id = getattr(c, "command_id", None)
 
         def deny(target, reason):
-            self.deps.events.cancel_denied(
-                target, reason, self.deps.now(), getattr(c, "command_id", None)
-            )
+            self.deps.events.cancel_denied(target, reason, self.deps.now(), command_id)
 
         if order is None:
             cached = self.deps.cache.order(ClientOrderId(cid))
@@ -250,7 +252,7 @@ class OrderCommands:
                 if cid in self.deps.orders.closed:
                     return
             self.deps.events.cancel_rejected(
-                order, vid, f"Alpaca {exc}", self.deps.now()
+                order, vid, f"Alpaca {exc}", self.deps.now(), command_id
             )
             return
         except (OSError, HTTPException) as exc:
@@ -267,9 +269,11 @@ class OrderCommands:
             if cid in self.deps.orders.closed:
                 return
         self.deps.orders.canceling.add(cid)
-        self.deps.create_task(self.confirm_cancel(cid, path), "alpaca-cancel-check")
+        self.deps.create_task(
+            self.confirm_cancel(cid, path, command_id), "alpaca-cancel-check"
+        )
 
-    async def confirm_cancel(self, cid, path):
+    async def confirm_cancel(self, cid, path, command_id=None):
         for delay in (0.5, 1, 2, 4):
             await asyncio.sleep(delay)
             if cid in self.deps.orders.closed:
@@ -295,6 +299,7 @@ class OrderCommands:
                 VenueOrderId(path.split("/")[-1]),
                 "Alpaca cancellation not confirmed",
                 self.deps.now(),
+                command_id,
             )
 
     async def _cancel_all_orders(self, c):
@@ -315,7 +320,14 @@ class OrderCommands:
             ):
                 continue
             try:
-                await self._cancel_order(o)
+                await self._cancel_order(
+                    SimpleNamespace(
+                        client_order_id=o.client_order_id,
+                        venue_order_id=o.venue_order_id,
+                        strategy_id=o.strategy_id,
+                        command_id=getattr(c, "command_id", None),
+                    )
+                )
             except Exception:
                 # One failure must not leave the remaining orders working.
                 log.exception("Cancellation of %s failed", key)
@@ -403,18 +415,35 @@ class OrderCommands:
     async def _modify_order(self, c):
         key = str(c.client_order_id)
         order = self.deps.orders.local.get(key)
+        command_id = getattr(c, "command_id", None)
+
+        def deny(target, reason):
+            # Only for requests that never left this process.
+            self.deps.events.modify_denied(target, reason, self.deps.now(), command_id)
+
         if order is None:
-            raise ValueError("Cannot modify an unmanaged order")
+            cached = self.deps.cache.order(ClientOrderId(key))
+            if cached is None:
+                raise ValueError("Cannot modify an unknown order")
+            deny(cached, "Cannot modify an unmanaged order")
+            return
         vid = c.venue_order_id or self.deps.cache.venue_order_id(c.client_order_id)
 
-        if (
-            key in self.deps.orders.local
-            and getattr(c, "strategy_id", order.strategy_id) != order.strategy_id
-        ):
-            raise ValueError("Cannot modify another strategy's order")
+        if getattr(c, "strategy_id", order.strategy_id) != order.strategy_id:
+            deny(order, "Cannot modify another strategy's order")
+            return
 
         def reject(reason):
-            self.deps.events.modify_rejected(order, vid, reason, self.deps.now())
+            self.deps.events.modify_rejected(
+                order, vid, reason, self.deps.now(), command_id
+            )
+
+        def unresolved(check=True):
+            self.deps.orders.inherited[key] = body
+            if self.deps.api.health:
+                self.deps.api.health.pending = True
+            if check:
+                self.deps.create_task(self.check_modified(key), "alpaca-modify-check")
 
         async with self.deps.orders.submit_lock:
             if (
@@ -425,7 +454,7 @@ class OrderCommands:
                 or key not in self.deps.orders.local
                 or key in self.deps.orders.closed
             ):
-                reject("Order unavailable or execution paused")
+                deny(order, "Order unavailable or execution paused")
                 return
             body = (await self.deps.persist(self.deps.journal.pending)).get(key)
             if (
@@ -435,7 +464,7 @@ class OrderCommands:
                 or order.order_list_id
                 or self.deps.orders.executed.get(key)
             ):
-                reject("Only unfilled standalone limits can be modified")
+                deny(order, "Only unfilled standalone limits can be modified")
                 return
             from uuid import uuid4
 
@@ -446,7 +475,7 @@ class OrderCommands:
             if c.price is not None:
                 patch["limit_price"] = str(c.price)
             if len(patch) == 1 or Decimal(patch.get("qty", body["qty"])) % 1:
-                reject("Supply a limit or whole share quantity")
+                deny(order, "Supply a limit or whole share quantity")
                 return
             updated = {**body, **patch, "client_order_id": key}
             try:
@@ -458,7 +487,7 @@ class OrderCommands:
                     updated, exclude=str(vid), owner=OrderOwner.from_order(order)
                 )
             except (ValueError, OSError, HTTPException, KeyError) as exc:
-                reject(denial(exc))
+                deny(order, denial(exc))
                 return
             async with self.deps.orders.control:
                 if (
@@ -468,7 +497,7 @@ class OrderCommands:
                     or self.deps.journal.stop.exists()
                     or not self.deps.connected()
                 ):
-                    reject("Order changed before replacement")
+                    deny(order, "Order changed before replacement")
                     return
                 await self.deps.persist(
                     self.deps.journal.record,
@@ -480,36 +509,31 @@ class OrderCommands:
                     or key in self.deps.orders.closed
                     or self.deps.orders.executed.get(key)
                 ):
-                    reject("Execution paused during replacement")
+                    deny(order, "Execution paused during replacement")
                     return
                 try:
                     result = await self.deps.api.request(
                         "/orders/" + str(vid), "PATCH", patch
                     )
                 except SubmissionPaused:
-                    reject("Paused before dispatch")
+                    deny(order, "Paused before dispatch")
                     return
                 except HTTPError as exc:
                     if exc.code in (400, 403, 404, 422):
                         exc.close()
                         reject(f"Replacement rejected: {exc}")
                         return
-                    self.deps.orders.inherited[key] = body
-                    if self.deps.api.health:
-                        self.deps.api.health.pending = True
+                    unresolved()
                     raise
-                except BaseException:
-                    self.deps.orders.inherited[key] = body
-                    if self.deps.api.health:
-                        self.deps.api.health.pending = True
+                except BaseException as exc:
+                    # A cancelled command means the client is shutting down.
+                    unresolved(check=isinstance(exc, Exception))
                     raise
                 if (
                     result.get("replaces") != str(vid)
                     or result["client_order_id"] != alias
                 ):
-                    self.deps.orders.inherited[key] = body
-                    if self.deps.api.health:
-                        self.deps.api.health.pending = True
+                    unresolved()
                     raise RuntimeError("Unknown replacement identity")
                 try:
                     result = await self.confirm_replacement(result, vid, alias)
@@ -519,9 +543,7 @@ class OrderCommands:
                         return
                     await self.deps.bind(updated, result)
                 except Exception:
-                    self.deps.orders.inherited[key] = body
-                    if self.deps.api.health:
-                        self.deps.api.health.pending = True
+                    unresolved()
                     raise
                 await self.deps.persist(self.deps.journal.record, key, result)
                 self.deps.events.updated(
@@ -534,6 +556,23 @@ class OrderCommands:
                     stamp(result["updated_at"]),
                 )
                 await self.deps.update(self.deps.orders.logical(result))
+
+    async def check_modified(self, key):
+        """Report the order as Alpaca has it after an unconfirmed change.
+
+        A late change can still land, so keep looking after the first answer.
+        """
+        for delay in (1, 2, 4):
+            await asyncio.sleep(delay)
+            async with self.deps.orders.control:
+                if key in self.deps.orders.closed:
+                    return
+                try:
+                    await self.deps.recover(key)
+                except (OSError, HTTPException) as exc:
+                    log.warning(
+                        "Cannot check modified order %s: %s", key, describe(exc)
+                    )
 
     async def confirm_replacement(self, result, vid, alias):
         # PATCH can acknowledge a request that loses a race with the old fill.

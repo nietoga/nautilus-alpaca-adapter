@@ -31,6 +31,9 @@ def bars_request(spec, limit=None):
         bar_type=BarType.from_str(f"MU.ALPACA-{spec}-EXTERNAL"),
         start=None,
         end=None,
+        start_ns=None,
+        end_ns=None,
+        params=None,
         limit=limit,
         request_id=UUID4(),
     )
@@ -72,9 +75,12 @@ class MarketData(IsolatedAsyncioTestCase):
     async def test_historical_ticks_use_instrument_precision(self):
         c = data_client()
         request = NS(
-            instrument_id=iid("MU"),
+            instrument_ids=[iid("MU")],
             start=None,
             end=None,
+            start_ns=None,
+            end_ns=None,
+            params=None,
             limit=None,
             request_id=UUID4(),
         )

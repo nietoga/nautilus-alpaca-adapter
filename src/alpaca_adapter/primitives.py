@@ -36,6 +36,17 @@ def stamp(value):
     return pd.Timestamp(value).value
 
 
+# Alpaca reported quote sizes in round lots before this session and in shares
+# since. A few stocks priced in the thousands have smaller lots, which Alpaca
+# does not publish. Their earlier sizes are overstated.
+SHARES_SINCE = pd.Timestamp("2025-11-03", tz="America/New_York").value
+ROUND_LOT = 100
+
+
+def quote_size(value, timestamp):
+    return qty(value if timestamp >= SHARES_SINCE else value * ROUND_LOT)
+
+
 def describe(exc):
     """Name an error whose own text may be empty, such as a timeout."""
     return f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__

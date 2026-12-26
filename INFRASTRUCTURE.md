@@ -118,6 +118,12 @@ omit the interval still in progress. When Alpaca refuses a subscription the
 remaining data keeps flowing and readiness stays false. Subscribe again after
 resolving the cause, since reconnecting does not repeat a refused request.
 
+Alpaca reported quote sizes in round lots until 2025-11-03 and in shares since.
+The adapter converts earlier sizes to shares using 100-share lots. A few stocks
+priced in the thousands had smaller lots, so their earlier sizes are overstated.
+Catalog partitions written before version 0.1.4 log a warning. Run `sync` again
+to replace them.
+
 ```sh
 uv run nautilus-alpaca sync --config configs/backtest.toml --start 2026-11-27 --end 2026-11-27
 uv run nautilus-alpaca actions --config configs/backtest.toml --start 2026-06-30 --end 2026-11-30 --output results/actions.json
@@ -534,6 +540,11 @@ quoted notional. Resting orders include movement while waiting for execution.
 slippage. A null result means there were no fee records. Other activity types
 are reported separately in `net_amounts`. Charges may arrive after the fill.
 No commission is inferred or posted back to the broker.
+
+Native fills always carry a zero commission. Alpaca charges regulatory fees per
+account at the end of the day, rounds the total and does not report an amount
+for each fill. Nautilus P&L for live accounts is therefore before fees. Use this
+audit for the amounts actually charged. Paper accounts are not charged.
 
 ## Adapter architecture and isolated tests
 

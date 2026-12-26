@@ -25,7 +25,7 @@ from websockets.exceptions import ConnectionClosed
 
 from .history import bar, history, session_closes, session_day
 from .precision import increment
-from .primitives import USD, VENUE, iid, market_price, price, qty, stamp
+from .primitives import USD, VENUE, iid, market_price, price, qty, quote_size, stamp
 from .transport import Streaming, Transport
 
 log = logging.getLogger(__name__)
@@ -287,7 +287,24 @@ class AlpacaData(Streaming, DataClient):
         await self._ticks(c, "trades", TradesResponse)
 
     async def _ticks(self, c, kind, response):
-        instrument = c.instrument_id
+        ticks: list[QuoteTick | TradeTick] = []
+        for instrument in c.instrument_ids:
+            ticks.extend(await self._instrument_ticks(c, instrument, kind))
+        ticks.sort(key=lambda tick: tick.ts_event)
+        self._handle_response(
+            response(
+                self.client_id,
+                c.instrument_ids,
+                ticks,
+                c.request_id,
+                self.clock.timestamp_ns(),
+                c.start_ns,
+                c.end_ns,
+                c.params,
+            )
+        )
+
+    async def _instrument_ticks(self, c, instrument, kind):
         digits = await self.define(instrument)
         rows = await history(
             self.api,
@@ -306,8 +323,8 @@ class AlpacaData(Streaming, DataClient):
                     QuoteTick(
                         instrument,
                         *quote_prices(r, digits),
-                        qty(r["bs"]),
-                        qty(r["as"]),
+                        quote_size(r["bs"], stamp(r["t"])),
+                        quote_size(r["as"], stamp(r["t"])),
                         stamp(r["t"]),
                         now,
                     )
@@ -324,9 +341,7 @@ class AlpacaData(Streaming, DataClient):
                         now,
                     )
                 )
-        self._handle_response(
-            response(self.client_id, instrument, ticks, c.request_id, now)
-        )
+        return ticks
 
     async def _request_bars(self, c):
         bt = c.bar_type
@@ -358,6 +373,9 @@ class AlpacaData(Streaming, DataClient):
                 [b for b in bars if b.ts_event <= now],
                 c.request_id,
                 now,
+                c.start_ns,
+                c.end_ns,
+                c.params,
             )
         )
 
