@@ -231,9 +231,10 @@ class SharedAccount(IsolatedAsyncioTestCase):
             venue_order_id="broker-order-1",
             strategy_id=StrategyId("ALGO-002"),
         )
-        with self.assertRaises(ValueError):
-            await self.c._modify_order(cmd)
         requests = self.c.api.request.await_count
+        self.c.generate_order_modify_denied = Mock()
+        await self.c._modify_order(cmd)
+        self.c.generate_order_modify_denied.assert_called_once()
         self.c.generate_order_cancel_denied = Mock()
         await self.c._cancel_order(cmd)
         self.c.generate_order_cancel_denied.assert_called_once()
@@ -505,8 +506,9 @@ class SharedAccount(IsolatedAsyncioTestCase):
         cmd.strategy_id = cached.strategy_id
         cmd.instrument_id = cached.instrument_id
         cmd.order_side = OrderSide.BUY
-        with self.assertRaisesRegex(ValueError, "unmanaged"):
-            await c._modify_order(cmd)
+        c.generate_order_modify_denied = Mock()
+        await c._modify_order(cmd)
+        self.assertIn("unmanaged", c.generate_order_modify_denied.call_args.args[1])
         c.generate_order_cancel_denied = Mock()
         await c._cancel_order(cmd)
         self.assertIn("unmanaged", c.generate_order_cancel_denied.call_args.args[1])

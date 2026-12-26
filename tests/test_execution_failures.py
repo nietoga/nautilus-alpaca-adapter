@@ -207,7 +207,8 @@ class ExecutionFailures(IsolatedAsyncioTestCase):
         await c._modify_order(cmd)
         c.ready = False
         await c._modify_order(cmd)
-        self.assertEqual(c.generate_order_modify_rejected.call_count, 8)
+        self.assertEqual(c.generate_order_modify_denied.call_count, 8)
+        c.generate_order_modify_rejected.assert_not_called()
         c.api.request.assert_awaited_once()
 
     async def test_uncertain_patch_and_stop(self):
@@ -223,7 +224,7 @@ class ExecutionFailures(IsolatedAsyncioTestCase):
         )
         c.api.request.side_effect = SubmissionPaused()
         await c._modify_order(cmd)
-        c.generate_order_modify_rejected.assert_called_once()
+        c.generate_order_modify_denied.assert_called_once()
         error = HTTPError("", 503, "timeout", {}, None)
         self.addCleanup(error.close)
         c.api.request.side_effect = error

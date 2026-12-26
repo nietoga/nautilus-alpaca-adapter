@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.4
+
+- Report order changes refused locally as `OrderModifyDenied`. Changes to another strategy's order or an unmanaged order previously raised an error without an event. Refusals by Alpaca remain `OrderModifyRejected`.
+- Report the order as Alpaca has it shortly after an unconfirmed change. Previously the strategy heard nothing until the next reconnection. New orders stay blocked as before.
+- Name the original command in every modify and cancel refusal. Nautilus only resolves a pending command when its ID matches.
+- Return `done_for_day` orders to their strategy after a restart. Previously they blocked new orders until their status changed.
+- Accept historical quote and trade requests for several instruments. Return the time bounds and parameters in every historical response.
+- Convert quote sizes from before 2025-11-03 from round lots to shares, assuming 100-share lots. Run `sync` again to replace affected catalog partitions. Replays from an existing manifest keep their original sizes.
+
 ## 0.1.3
 
 - Round streamed and historical prices to the instrument's precision. Previously the sandbox matching engine skipped trades and bars such as `100.1`. Sub-penny prices are rounded unless `tick_sizes` declares a finer increment.
